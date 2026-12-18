@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.campusfind_5p4i3wtig_chahatpreetsingh780_8264s_projects.twa",
+        "sha256_cert_fingerprints": ["7D:67:F3:92:3B:CB:6A:3A:CF:01:FC:03:EF:4F:33:7B:58:9B:E3:0A:6A:40:98:DA:91:E5:A7:45:30:FE:86:9B"]
+      }
+    }]
