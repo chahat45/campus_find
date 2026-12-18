@@ -1,0 +1,41 @@
+{
+  "name": "campusfind-mern",
+  "version": "2.0.0",
+  "private": true,
+  "main": "backend/server.js",
+  "scripts": {
+    "dev": "concurrently -n api,web \"npm:dev:api\" \"vite --host 0.0.0.0\"",
+    "dev:api": "node --watch backend/server.js",
+    "start": "node backend/server.js",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test tests/*.test.js",
+    "seed:admin": "node backend/seedAdmin.js",
+    "seed:demo": "node backend/seedDemo.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "dotenv": "^16.6.1",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.1",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^8.16.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.6.3",
+    "lucide-react": "^0.468.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.5.2",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "supertest": "^7.1.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
