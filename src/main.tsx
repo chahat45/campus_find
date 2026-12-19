@@ -39,6 +39,14 @@ function useLoad<T>(path:string,enabled=true){
 function InstallButton(){
  const [prompt,setPrompt]=useState<Event&{prompt?:()=>Promise<void>;userChoice?:Promise<{outcome:string}>}>(),[help,setHelp]=useState(false);
  useEffect(()=>{const listener=(event:Event)=>{event.preventDefault();setPrompt(event)};window.addEventListener('beforeinstallprompt',listener);return()=>window.removeEventListener('beforeinstallprompt',listener)},[]);
+ const isInstalled = window.matchMedia(
+  '(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)'
+).matches;
+
+const isAndroidApp =
+  document.referrer.startsWith('android-app://');
+
+if (isInstalled || isAndroidApp) return null;
  return <div className="install-wrapper"><button className="button secondary" onClick={async()=>{if(prompt?.prompt){await prompt.prompt();await prompt.userChoice;setPrompt(undefined)}else setHelp(!help)}}><Smartphone size={17}/> Install app</button>{help&&<div className="install-help">On a supported mobile browser, open its menu and select “Install app” or “Add to Home screen”. Installation requires an HTTPS deployment.</div>}</div>
 }
 function Browse({home=false}:{home?:boolean}){
