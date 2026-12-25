@@ -33,12 +33,10 @@ app.use("/api", async (req, res, next) => {
     next();
   } catch (err) {
     console.error("Database/config unavailable:", err.name);
-    res
-      .status(503)
-      .json({
-        message:
-          "Database is unavailable. Configure MONGO_URI and JWT_SECRET on the server.",
-      });
+    res.status(503).json({
+      message:
+        "Database is unavailable. Configure MONGO_URI and JWT_SECRET on the server.",
+    });
   }
 });
 app.use(
@@ -54,6 +52,7 @@ app.use(
 );
 app.use("/api/items", require("./routes/items"));
 app.use("/api/admin", require("./routes/admin"));
+app.use("/api/payments", require("./routes/payments"));
 app.use("/api", (req, res) =>
   res.status(404).json({ message: "API route not found." }),
 );

@@ -14,6 +14,13 @@ const itemSchema = new mongoose.Schema({
     default: "open",
   },
   reward: { type: String, default: "" },
+  rewardAmount: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 10000,
+    validate: Number.isInteger,
+  },
   venueOfCollection: { type: String, default: "" },
   internalMessage: { type: String, default: "" },
   reportedBy: {

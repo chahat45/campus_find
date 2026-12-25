@@ -69,11 +69,54 @@ import {
   nameOf,
   formatDate,
   type User,
-  type Item,
+  type Item as BaseItem,
   type ItemPage,
   type Person,
 } from "./types";
 import "./styles.css";
+
+// Keep the existing Item definition compatible with older reports.
+type Item = BaseItem & { rewardAmount?: number };
+type PaymentParty = { _id: string; name: string } | string | null;
+type RewardPayment = {
+  _id: string;
+  item: { _id: string; title: string } | string | null;
+  payer: PaymentParty;
+  recipient: PaymentParty;
+  amount: number;
+  currency: string;
+  provider: "mock" | "cashfree" | "paypal";
+  gatewayOrderId?: string;
+  checkoutAmount?: number;
+  checkoutCurrency?: string;
+  orderId: string;
+  paymentId?: string;
+  status: "pending" | "simulated" | "paid" | "failed";
+  testMode: boolean;
+  createdAt?: string;
+};
+const rewardLabel = (amount: number) => `₹${amount.toLocaleString("en-IN")}`;
+const paymentStatus = (payment: RewardPayment) => {
+  if (payment.provider === "paypal" && payment.status === "paid") {
+    return "PayPal sandbox payment verified";
+  }
+
+  if (payment.status === "simulated") {
+    return "Simulated success (no transfer)";
+  }
+
+  if (payment.status === "failed") {
+    return "Failed";
+  }
+
+  if (payment.status === "paid") {
+    return payment.testMode ? "Test payment recorded" : "Payment recorded";
+  }
+
+  return "Pending";
+};
+const partyName = (party: PaymentParty) =>
+  typeof party === "object" && party ? party.name : party || "Unavailable";
 
 const Auth = createContext<{
   user: User | null;
@@ -334,7 +377,11 @@ function ItemCard({ item }: { item: Item }) {
         </div>
         <div className="card-bottom">
           <span>
-            {item.reward ? "Reward: " + item.reward : nameOf(item.reportedBy)}
+            {(item.rewardAmount ?? 0) > 0
+              ? "Reward: " + rewardLabel(item.rewardAmount ?? 0) + " (demo)"
+              : item.reward
+                ? "Reward: " + item.reward
+                : nameOf(item.reportedBy)}
           </span>
           <Link to={"/item/" + item._id} aria-label={"View " + item.title}>
             View details <ArrowRight size={15} />
@@ -921,6 +968,9 @@ function ReportFields({
 }) {
   const navigate = useNavigate(),
     [type, setType] = useState(initial?.type || defaultType),
+    [rewardAmount, setRewardAmount] = useState<string>(
+      String(Math.min(10000, Math.max(0, initial?.rewardAmount ?? 0))),
+    ),
     [image, setImage] = useState<string | undefined>(),
     [imgBusy, setImgBusy] = useState(false),
     [busy, setBusy] = useState(false),
@@ -948,10 +998,22 @@ function ReportFields({
       ...(image === undefined ? {} : { image }),
     };
     delete (fields as Record<string, unknown>).file;
+    // HTML form values are strings; the API expects a numeric reward.
+    const payload: Record<string, unknown> = { ...fields };
     try {
+      if (initial?.status !== "claimed") {
+        const amount = type === "lost" ? Number(payload.rewardAmount || 0) : 0;
+        if (!Number.isInteger(amount) || amount < 0 || amount > 10000) {
+          throw new Error("Reward must be a whole number from 0 to 10000.");
+        }
+        payload.rewardAmount = amount;
+        if (type === "found") payload.reward = "";
+      } else {
+        delete payload.rewardAmount;
+      }
       const item = await api<Item>(
         "/items" + (initial ? "/" + initial._id : ""),
-        send(initial ? "PUT" : "POST", fields),
+        send(initial ? "PUT" : "POST", payload),
       );
       navigate("/item/" + item._id);
     } catch (e) {
@@ -1055,13 +1117,33 @@ function ReportFields({
         </div>
         {type === "lost" && (
           <label>
-            Reward (optional)
+            Reward amount (₹, optional, demo only)
             <input
-              name="reward"
-              maxLength={100}
-              defaultValue={initial?.reward}
-              placeholder="e.g. ₹200"
+              name="rewardAmount"
+              type="number"
+              min={0}
+              max={10000}
+              step={1}
+              value={rewardAmount}
+              onChange={(e) => {
+                const raw = e.currentTarget.value;
+                if (raw === "") {
+                  setRewardAmount("");
+                  return;
+                }
+                const amount = Number(raw);
+                if (Number.isFinite(amount)) {
+                  setRewardAmount(
+                    String(Math.max(0, Math.min(10000, Math.trunc(amount)))),
+                  );
+                }
+              }}
+              disabled={initial?.status === "claimed"}
             />
+            <small>
+              Whole rupees only, up to ₹10,000. No real funds are transferred.
+              Reward is locked after a claim.
+            </small>
           </label>
         )}
         <label>
@@ -1130,6 +1212,199 @@ function ReportFields({
     </main>
   );
 }
+// Simulated reward checkout. The server authorizes and records each transition.
+function RewardCheckout({ item, owner }: { item: Item; owner: boolean }) {
+  const path = "/payments/" + item._id;
+
+  const load = useLoad<RewardPayment | null>(path);
+
+  const [params, setParams] = useSearchParams();
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const payment = load.data;
+
+  const returning = params.get("paypal") === "return";
+  const cancelled = params.get("paypal") === "cancel";
+
+  const complete = payment?.status === "paid";
+
+  const legacy = !!payment && payment.provider !== "paypal";
+
+  const ready = !legacy && !complete;
+
+  // Redirect reporter to PayPal
+  async function checkout() {
+    if (busy || !owner) return;
+
+    setBusy(true);
+    setError("");
+
+    try {
+      const response = await api<{
+        payment: RewardPayment;
+        approvalUrl?: string;
+        readyToCapture?: boolean;
+      }>(path + "/order", send("POST", {}));
+
+      load.setData(response.payment);
+
+      if (response.approvalUrl) {
+        window.location.assign(response.approvalUrl);
+      } else if (response.readyToCapture) {
+        setParams({ paypal: "return" }, { replace: true });
+      }
+    } catch (e) {
+      setError(errorText(e));
+      load.reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Verify payment through the backend
+  async function verifyPayment() {
+    if (busy || !owner || !payment?.gatewayOrderId) {
+      return;
+    }
+
+    setBusy(true);
+    setError("");
+
+    try {
+      const result = await api<RewardPayment>(
+        path + "/capture",
+        send("POST", {}),
+      );
+
+      load.setData(result);
+
+      setParams({}, { replace: true });
+    } catch (e) {
+      setError(errorText(e));
+      load.reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="claim-progress">
+      <h3>Reward payment</h3>
+
+      <p>
+        Reporter: <b>{nameOf(item.reportedBy)}</b>
+      </p>
+
+      <p>
+        Reward recipient:{" "}
+        <b>{item.claimedBy ? nameOf(item.claimedBy) : "Unavailable"}</b>
+      </p>
+
+      <p>
+        Promised reward: <b>{rewardLabel(item.rewardAmount ?? 0)}</b>
+      </p>
+
+      {!legacy && (
+        <p>
+          PayPal sandbox charge: <b>USD 1.00</b>
+          {" — test only, not a currency conversion."}
+        </p>
+      )}
+
+      <p>No real money is transferred.</p>
+
+      {error && <ErrorBox message={error} />}
+
+      {load.loading ? (
+        <Loading />
+      ) : load.error ? (
+        <ErrorBox message={load.error} retry={load.reload} />
+      ) : (
+        <>
+          {payment && (
+            <>
+              <p>
+                Status: <b>{paymentStatus(payment)}</b>
+              </p>
+
+              <p>Order: {payment.gatewayOrderId || payment.orderId}</p>
+
+              {payment.paymentId && <p>Transaction: {payment.paymentId}</p>}
+            </>
+          )}
+
+          {legacy && (
+            <p>
+              Earlier simulated record. Create a fresh report for PayPal
+              testing.
+            </p>
+          )}
+
+          {!payment && !owner && <p>Waiting for the reporter to pay.</p>}
+
+          {owner && ready && returning && (
+            <p>
+              Checkout completed or returned. Click Complete &amp; verify
+              payment to confirm the result with PayPal.
+            </p>
+          )}
+
+          {owner && ready && cancelled && (
+            <p>Checkout cancelled. You can retry.</p>
+          )}
+
+          {owner && ready && (
+            <button
+              type="button"
+              className="button primary full"
+              disabled={busy}
+              onClick={checkout}
+            >
+              <Wallet size={17} />
+
+              {busy
+                ? "Please wait..."
+                : payment?.gatewayOrderId
+                  ? "Reopen PayPal checkout"
+                  : "Pay reward with PayPal (test)"}
+            </button>
+          )}
+
+          {owner && ready && payment?.gatewayOrderId && (
+            <button
+              type="button"
+              className="button secondary full"
+              disabled={busy}
+              onClick={verifyPayment}
+            >
+              Complete &amp; verify payment
+            </button>
+          )}
+
+          {complete && !legacy && (
+            <div className="success-box">
+              <CheckCircle2 size={17} />
+              PayPal sandbox payment verified. No real funds were transferred.
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="button secondary full"
+            disabled={busy}
+            onClick={load.reload}
+          >
+            <RefreshCw size={16} />
+            Refresh payment status
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 function ItemDetail() {
   const { id } = useParams(),
     { user } = useAuth(),
@@ -1229,7 +1504,16 @@ function ItemDetail() {
                   <b>{item.category}</b>
                 </div>
               </span>
-              {item.reward && (
+              {(item.rewardAmount ?? 0) > 0 && (
+                <span>
+                  <HandHeart size={19} />
+                  <div>
+                    <small>Monetary reward (demo)</small>
+                    <b>{rewardLabel(item.rewardAmount ?? 0)}</b>
+                  </div>
+                </span>
+              )}
+              {(item.rewardAmount ?? 0) === 0 && item.reward && (
                 <span>
                   <HandHeart size={19} />
                   <div>
@@ -1354,6 +1638,15 @@ function ItemDetail() {
                 <CheckCircle2 size={20} /> Returned successfully
               </div>
             )}
+            {item.type === "lost" &&
+              item.status === "resolved" &&
+              item.reporterConfirmed &&
+              item.claimerConfirmed &&
+              !!item.claimedBy &&
+              (item.rewardAmount ?? 0) > 0 &&
+              (owner || claimer || admin) && (
+                <RewardCheckout key={item._id} item={item} owner={owner} />
+              )}
             {(owner || admin) && (
               <div className="owner-actions">
                 {item.status !== "resolved" && (
@@ -1489,10 +1782,15 @@ function Admin() {
   const stats = useLoad<Record<string, number>>("/admin/stats"),
     users = useLoad<User[]>("/admin/users"),
     items = useLoad<Item[]>("/admin/items"),
-    [tab, setTab] = useState<"items" | "users">("items"),
+    [tab, setTab] = useState<"items" | "users" | "payments">("items"),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const payments = useLoad<RewardPayment[]>(
+    "/payments/admin",
+    tab === "payments",
+  );
   async function remove(id: string) {
+    if (tab === "payments") return;
     if (
       !window.confirm(
         "Permanently delete this " +
@@ -1559,10 +1857,75 @@ function Admin() {
         >
           <Users size={17} /> Members
         </button>
+        <button
+          className={"tab " + (tab === "payments" ? "selected" : "")}
+          onClick={() => setTab("payments")}
+        >
+          <Wallet size={17} /> Reward payments
+        </button>
       </div>
       {error && <ErrorBox message={error} />}
       <div className="form-panel table-scroll">
-        {tab === "items" ? (
+        {tab === "payments" ? (
+          payments.loading ? (
+            <Loading />
+          ) : payments.error ? (
+            <ErrorBox message={payments.error} retry={payments.reload} />
+          ) : (
+            <>
+              <p>
+                Reward checkout records. Mock transactions do not transfer
+                money.
+              </p>
+              <button
+                type="button"
+                className="button secondary small"
+                onClick={payments.reload}
+              >
+                <RefreshCw size={15} /> Refresh
+              </button>
+              {!payments.data?.length ? (
+                <Empty
+                  title="No reward payments yet"
+                  detail="Demo orders will appear here."
+                />
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Report</th>
+                      <th>Payer</th>
+                      <th>Recipient</th>
+                      <th>Amount</th>
+                      <th>Provider / mode</th>
+                      <th>Status</th>
+                      <th>Order ID</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payments.data.map((p) => (
+                      <tr key={p._id}>
+                        <td>
+                          {p.item && typeof p.item === "object"
+                            ? p.item.title
+                            : "Report unavailable"}
+                        </td>
+                        <td>{partyName(p.payer)}</td>
+                        <td>{partyName(p.recipient)}</td>
+                        <td>{rewardLabel(p.amount)}</td>
+                        <td>
+                          {p.provider} / {p.testMode ? "test" : "live"}
+                        </td>
+                        <td>{paymentStatus(p)}</td>
+                        <td>{p.orderId}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )
+        ) : tab === "items" ? (
           items.loading ? (
             <Loading />
           ) : items.error ? (

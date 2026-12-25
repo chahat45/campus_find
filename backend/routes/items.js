@@ -153,7 +153,11 @@ router.post(
     } catch (e) {
       return res.status(400).json({ message: e.message });
     }
-
+    if (data.type !== "lost" && data.rewardAmount > 0) {
+      return res.status(400).json({
+        message: "Monetary rewards are only allowed for lost-item reports.",
+      });
+    }
     const item = await Item.create({
       ...data,
       reportedBy: req.user._id,
@@ -292,15 +296,53 @@ router.put(
 
     if (item.status === "claimed") {
       delete data.type;
+
+      if (
+        data.rewardAmount !== undefined &&
+        data.rewardAmount !== (item.rewardAmount ?? 0)
+      ) {
+        return res.status(409).json({
+          message: "Reward cannot be changed after an item is claimed.",
+        });
+      }
+
+      delete data.rewardAmount;
     }
 
-    Object.assign(item, data, {
-      updatedAt: new Date(),
-    });
+    const finalType = data.type ?? item.type;
+    const finalReward = data.rewardAmount ?? item.rewardAmount ?? 0;
 
-    await item.save();
+    if (finalType !== "lost" && finalReward > 0) {
+      return res.status(400).json({
+        message: "Monetary rewards are only allowed for lost-item reports.",
+      });
+    }
 
-    res.json(serialize(item, req.user));
+    const updated = await Item.findOneAndUpdate(
+      {
+        _id: item._id,
+        status: item.status,
+        updatedAt: item.updatedAt,
+      },
+      {
+        $set: {
+          ...data,
+          updatedAt: new Date(),
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      },
+    );
+
+    if (!updated) {
+      return res.status(409).json({
+        message: "Report changed. Refresh and try again.",
+      });
+    }
+
+    res.json(serialize(updated, req.user));
   }),
 );
 
